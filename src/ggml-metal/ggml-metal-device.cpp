@@ -1016,7 +1016,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm(ggml_meta
         res.nr0 = 64;
         res.nr1 = 32;
 
-        res.smem = bc_out ? 8192 : (4096 + 2048);
+        const bool f32_tile_b = tsrc1 == GGML_TYPE_F32 && tsrc0 != GGML_TYPE_BF16;
+
+        res.smem = (bc_out || f32_tile_b) ? 8192 : (4096 + 2048);
     }
 
     res.nsg = N_MM_SIMD_GROUP_X * N_MM_SIMD_GROUP_Y;
