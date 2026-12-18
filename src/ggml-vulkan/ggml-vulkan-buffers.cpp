@@ -197,9 +197,11 @@ static vk_buffer ggml_vk_create_buffer(vk_device& device, size_t size, const std
     buf->device = device;
     buf->size = size;
 
-    if (device->buffer_device_address) {
-        const vk::BufferDeviceAddressInfo addressInfo(buf->buffer);
-        buf->bda_addr = device->device.getBufferAddress(addressInfo);
+    if (device->buffer_device_address && device->pfn_vkGetBufferDeviceAddress) {
+        VkBufferDeviceAddressInfo addressInfo{};
+        addressInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        addressInfo.buffer = buf->buffer;
+        buf->bda_addr = device->pfn_vkGetBufferDeviceAddress(device->device, &addressInfo);
     }
 
     device->memory_logger->log_allocation(buf, size);

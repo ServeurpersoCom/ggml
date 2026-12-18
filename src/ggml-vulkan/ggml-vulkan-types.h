@@ -843,6 +843,10 @@ struct vk_device_struct {
 
     bool device_fault {};
     PFN_vkGetDeviceFaultInfoEXT pfn_vkGetDeviceFaultInfoEXT {};
+    PFN_vkGetBufferDeviceAddress pfn_vkGetBufferDeviceAddress {};
+    PFN_vkWaitSemaphores pfn_vkWaitSemaphores {};
+    PFN_vkSignalSemaphore pfn_vkSignalSemaphore {};
+    PFN_vkGetSemaphoreCounterValue pfn_vkGetSemaphoreCounterValue {};
 
     bool serialize_submissions {};
 
