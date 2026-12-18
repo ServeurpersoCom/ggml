@@ -202,14 +202,25 @@ static bool ggml_vk_comm_bridge_release(ggml_backend_vk_comm_context * comm, uin
             for (size_t j = 0; j < n && ready; j++) {
                 if (j != i && seen[j] < r) {
                     const vk_comm_device & p = comm->devs[j];
-                    seen[j] = p.ctx->device->device.getSemaphoreCounterValue(p.bridge.done);
+                    GGML_ASSERT(p.ctx->device->pfn_vkGetSemaphoreCounterValue != nullptr);
+                    uint64_t val = 0;
+                    VK_CHECK(vk::Result(p.ctx->device->pfn_vkGetSemaphoreCounterValue(
+                                 p.ctx->device->device, p.bridge.done, &val)),
+                             "getSemaphoreCounterValue", p.ctx->device);
+                    seen[j] = val;
                     ready   = seen[j] >= r;
                     pending = ready ? pending : j;
                 }
             }
             if (ready) {
                 const vk_comm_device & d = comm->devs[i];
-                d.ctx->device->device.signalSemaphore({ d.bridge.go, r });
+                GGML_ASSERT(d.ctx->device->pfn_vkSignalSemaphore != nullptr);
+                VkSemaphoreSignalInfo ssi{};
+                ssi.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+                ssi.semaphore = d.bridge.go;
+                ssi.value     = r;
+                VK_CHECK(vk::Result(d.ctx->device->pfn_vkSignalSemaphore(d.ctx->device->device, &ssi)),
+                         "signalSemaphore", d.ctx->device);
                 sent[i] = true;
                 left--;
             }
@@ -221,9 +232,22 @@ static bool ggml_vk_comm_bridge_release(ggml_backend_vk_comm_context * comm, uin
             YIELD();
             continue;
         }
-        const vk_comm_device &      p = comm->devs[pending];
-        const vk::SemaphoreWaitInfo wi{ {}, 1, &p.bridge.done, &r };
-        while (p.ctx->device->device.waitSemaphores(wi, 100'000'000) != vk::Result::eSuccess) {
+        const vk_comm_device & p = comm->devs[pending];
+        GGML_ASSERT(p.ctx->device->pfn_vkWaitSemaphores != nullptr);
+        VkSemaphore         sem_raw = p.bridge.done;
+        VkSemaphoreWaitInfo wi{};
+        wi.sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+        wi.semaphoreCount = 1;
+        wi.pSemaphores    = &sem_raw;
+        wi.pValues        = &r;
+        for (;;) {
+            const VkResult res = p.ctx->device->pfn_vkWaitSemaphores(p.ctx->device->device, &wi, 100'000'000);
+            if (res == VK_SUCCESS) {
+                break;
+            }
+            if (res != VK_TIMEOUT) {
+                VK_CHECK(vk::Result(res), "waitSemaphores", p.ctx->device);
+            }
             if (comm->stop.load()) {
                 return false;
             }
@@ -324,7 +348,12 @@ static void ggml_vk_comm_sfd_enable_submit_thread(const vk_device & dev) {
     vk::SubmitInfo si{ 1, &sem, &stage, 0, nullptr, 0, nullptr };
     si.setPNext(&tsi);
     dev->compute_queue->handle->submit(si, fence);
-    dev->device.signalSemaphore({ sem, 1 });
+    GGML_ASSERT(dev->pfn_vkSignalSemaphore != nullptr);
+    VkSemaphoreSignalInfo ssi{};
+    ssi.sType     = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+    ssi.semaphore = sem;
+    ssi.value     = 1;
+    VK_CHECK(vk::Result(dev->pfn_vkSignalSemaphore(dev->device, &ssi)), "ggml_vk_comm_sfd_enable_submit_thread", dev);
     VK_CHECK(dev->device.waitForFences({ fence }, true, UINT64_MAX), "ggml_vk_comm_sfd_enable_submit_thread", dev);
     dev->device.destroyFence(fence);
     dev->device.destroySemaphore(sem);
